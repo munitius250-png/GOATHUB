@@ -1,0 +1,924 @@
+-- ============================================================
+-- 🐐 GOAT HUB - V6.4 (Exact KA + Buffed Heals)
+-- ============================================================
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local Stats = game:GetService("Stats")
+local TextChatService = game:GetService("TextChatService")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+local StarterGui = game:GetService("StarterGui")
+
+local LP = Players.LocalPlayer
+local RS = ReplicatedStorage
+
+-- Cleanup previous instances
+for _, v in ipairs(CoreGui:GetChildren()) do
+    if v.Name == "GoatHubUI" then v:Destroy() end
+end
+if _G.DupeConns then
+    for _, v in pairs(_G.DupeConns) do pcall(function() v:Disconnect() end) end
+    _G.DupeConns = nil
+end
+
+-- ==========================================
+-- STATE & CONFIG
+-- ==========================================
+local Connections = {}
+local Loops = {}
+local S = {
+    espOn = false, fastEat = false, railgunOn = false,
+    dropOn = false, pickupOn = false, fpsOn = false,
+    antiFall = false, antiDrown = false, invisEnabled = false,
+    godessHealOn = false, riptideOn = false, kaEnabled = false,
+    regearOn = false, flyOn = false
+}
+
+local WhitelistedNames = {
+    ["KINGXGAMER999"] = true,
+    ["KINGXGAMER99999"] = true,
+    ["SHADOWKINGMORE"] = true,
+    ["kokkiepeople"] = true
+}
+
+local function cleanupAll()
+    for _, conn in pairs(Connections) do pcall(function() conn:Disconnect() end) end
+    Connections = {}
+    for _, loop in pairs(Loops) do pcall(function() task.cancel(loop) end) end
+    Loops = {}
+    if _G.DupeConns then
+        for _, c in pairs(_G.DupeConns) do pcall(function() c:Disconnect() end) end
+        _G.DupeConns = nil
+    end
+    S.kaEnabled = false; S.godessHealOn = false; S.riptideOn = false; S.railgunOn = false
+    S.dropOn = false; S.pickupOn = false; S.espOn = false; S.invisEnabled = false
+    S.regearOn = false; S.antiFall = false; S.antiDrown = false; S.flyOn = false
+
+    local char = LP.Character
+    if char then
+        for _, v in pairs(char:GetDescendants()) do
+            if v:IsA("BasePart") then v.Transparency = 0 end
+        end
+    end
+end
+
+local function sendChat(msg)
+    pcall(function()
+        if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+            TextChatService.TextChannels.RBXGeneral:SendAsync(msg)
+        else
+            StarterGui:SetCore("ChatMakeSystemMessage", {Text = msg, Color = Color3.fromRGB(255,255,255), Font = Enum.Font.GothamBold})
+        end
+    end)
+end
+
+local function sendActualChat(msg)
+    pcall(function()
+        if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+            TextChatService.TextChannels.RBXGeneral:SendAsync(msg)
+        else
+            local ChatBar = game:GetService("CoreGui"):FindFirstChild("Chat")
+            if ChatBar then
+                local ChatBarText = ChatBar:FindFirstChild("ChatBar")
+                if ChatBarText and ChatBarText:FindFirstChild("TextBox") then
+                    ChatBarText.TextBox.Text = msg
+                    game:GetService("VirtualUser"):TypeKey(Enum.KeyCode.Return)
+                end
+            end
+        end
+    end)
+end
+
+task.spawn(function()
+    task.wait(1); sendChat("ESSENCE OF GOATJO HAS ARRIVED")
+    task.wait(1); sendChat("GOAT HUB AI: Initializing V6.4...")
+    task.wait(1); sendChat("GOAT HUB AI: All modules loaded successfully.")
+end)
+
+local function announceToggle(feature, state)
+    sendChat(string.format("GOAT HUB AI: %s is %s", feature, state and "ACTIVE" or "DEACTIVATED"))
+end
+
+-- ==========================================
+-- THEME & FONTS
+-- ==========================================
+local Theme = {
+    MainBg = Color3.fromRGB(15, 15, 15),
+    PanelBg = Color3.fromRGB(22, 22, 22),
+    ElementBg = Color3.fromRGB(30, 30, 30),
+    Text = Color3.fromRGB(240, 240, 240),
+    DimText = Color3.fromRGB(150, 150, 150),
+    Accent = Color3.fromRGB(255, 255, 255),
+    Stroke = Color3.fromRGB(40, 40, 40),
+    ActiveTab = Color3.fromRGB(45, 45, 45)
+}
+local FontMain = Enum.Font.Code
+local FontBold = Enum.Font.GothamBold
+local TweenInfoFast = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+-- ==========================================
+-- REMOTES
+-- ==========================================
+local function findRemote(path)
+    local parts = {}; for p in string.gmatch(path, "[^%.]+") do table.insert(parts, p) end
+    local cur = RS; for _, p in ipairs(parts) do cur = cur and cur:FindFirstChild(p); if not cur then return nil end end
+    return cur
+end
+
+local AttackRemote = findRemote("Systems.ActionsSystem.Network.Attack")
+local ConsumeRemote = findRemote("Systems.ActionsSystem.Network.Consume")
+local DropRemote = findRemote("Systems.DropsSystem.Network.Drop")
+local SwapSlots = findRemote("Systems.InventorySystem.Network.SwapSlots")
+local ReconcileRemote = findRemote("Systems.InventorySystem.Network.Reconcile")
+local FallDamage = findRemote("Systems.CombatSystem.Network.FallDamage")
+local DrownDamage = findRemote("Systems.CombatSystem.Network.DrownDamage")
+local RailgunRemote = findRemote("Systems.ItemsSystem.ItemsSpecialFunctions.Network")
+
+local function makePourArg(slotNum) return { container = LP, slot = tostring(slotNum) } end
+
+-- ==========================================
+-- MAIN GUI SETUP
+-- ==========================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "GoatHubUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = CoreGui
+
+local GButton = Instance.new("TextButton", ScreenGui)
+GButton.Size = UDim2.new(0, 65, 0, 65)
+GButton.Position = UDim2.new(0.1, 0, 0.2, 0)
+GButton.BackgroundColor3 = Theme.MainBg
+GButton.Text = "G"; GButton.TextColor3 = Theme.Text
+GButton.Font = Enum.Font.GothamBlack; GButton.TextSize = 36
+GButton.Visible = false; GButton.Draggable = true
+Instance.new("UICorner", GButton).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", GButton).Color = Theme.Accent
+
+local MainWindow = Instance.new("Frame", ScreenGui)
+MainWindow.Size = UDim2.new(0, 580, 0, 400)
+MainWindow.Position = UDim2.new(0.5, -290, 0.5, -200)
+MainWindow.BackgroundColor3 = Theme.MainBg
+MainWindow.Active = true; MainWindow.Draggable = true
+Instance.new("UICorner", MainWindow).CornerRadius = UDim.new(0, 6)
+Instance.new("UIStroke", MainWindow).Color = Theme.Stroke
+
+local TitleBar = Instance.new("Frame", MainWindow)
+TitleBar.Size = UDim2.new(1, 0, 0, 35)
+TitleBar.BackgroundColor3 = Theme.PanelBg
+Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0, 6)
+
+local TitleText = Instance.new("TextLabel", TitleBar)
+TitleText.Size = UDim2.new(1, -80, 1, 0); TitleText.Position = UDim2.new(0, 15, 0, 0)
+TitleText.BackgroundTransparency = 1; TitleText.Text = "GOAT HUB | V6.4"
+TitleText.TextColor3 = Theme.Text; TitleText.Font = FontBold
+TitleText.TextSize = 14; TitleText.TextXAlignment = Enum.TextXAlignment.Left
+
+local MinBtn = Instance.new("TextButton", TitleBar)
+MinBtn.Size = UDim2.new(0, 35, 1, 0); MinBtn.Position = UDim2.new(1, -70, 0, 0)
+MinBtn.BackgroundColor3 = Theme.PanelBg; MinBtn.Text = "-"
+MinBtn.TextColor3 = Theme.DimText; MinBtn.Font = FontBold
+
+local CloseBtn = Instance.new("TextButton", TitleBar)
+CloseBtn.Size = UDim2.new(0, 35, 1, 0); CloseBtn.Position = UDim2.new(1, -35, 0, 0)
+CloseBtn.BackgroundColor3 = Theme.PanelBg; CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Theme.DimText; CloseBtn.Font = FontBold
+
+MinBtn.MouseButton1Click:Connect(function() MainWindow.Visible = false; GButton.Visible = true end)
+CloseBtn.MouseButton1Click:Connect(function() cleanupAll(); ScreenGui:Destroy() end)
+GButton.MouseButton1Click:Connect(function() MainWindow.Visible = true; GButton.Visible = false end)
+
+-- ==========================================
+-- USER PROFILE PANEL
+-- ==========================================
+local UserPanel = Instance.new("Frame", MainWindow)
+UserPanel.Size = UDim2.new(0, 170, 0, 365)
+UserPanel.Position = UDim2.new(0, 0, 0, 35)
+UserPanel.BackgroundColor3 = Theme.MainBg
+
+local Divider = Instance.new("Frame", UserPanel)
+Divider.Size = UDim2.new(0, 1, 1, -10)
+Divider.Position = UDim2.new(1, 0, 0, 5)
+Divider.BackgroundColor3 = Theme.Stroke
+
+local AvatarHolder = Instance.new("Frame", UserPanel)
+AvatarHolder.Size = UDim2.new(0, 80, 0, 80)
+AvatarHolder.Position = UDim2.new(0.5, -40, 0, 20)
+AvatarHolder.BackgroundColor3 = Theme.ElementBg
+Instance.new("UICorner", AvatarHolder).CornerRadius = UDim.new(0, 40)
+
+local Avatar = Instance.new("ImageLabel", AvatarHolder)
+Avatar.Size = UDim2.new(1, -4, 1, -4); Avatar.Position = UDim2.new(0, 2, 0, 2)
+Avatar.BackgroundTransparency = 1
+Avatar.Image = "rbxthumb://type=AvatarHeadShot&id="..LP.UserId.."&w=150&h=150"
+Instance.new("UICorner", Avatar).CornerRadius = UDim.new(0, 40)
+
+local UsernameLabel = Instance.new("TextLabel", UserPanel)
+UsernameLabel.Size = UDim2.new(1, -20, 0, 20); UsernameLabel.Position = UDim2.new(0, 10, 0, 110)
+UsernameLabel.BackgroundTransparency = 1; UsernameLabel.Text = "@" .. LP.Name
+UsernameLabel.TextColor3 = Theme.Text; UsernameLabel.Font = FontBold
+UsernameLabel.TextSize = 14; UsernameLabel.TextTruncate = Enum.TextTruncate.AtEnd
+
+local DisplayNameLabel = Instance.new("TextLabel", UserPanel)
+DisplayNameLabel.Size = UDim2.new(1, -20, 0, 20); DisplayNameLabel.Position = UDim2.new(0, 10, 0, 130)
+DisplayNameLabel.BackgroundTransparency = 1; DisplayNameLabel.Text = LP.DisplayName
+DisplayNameLabel.TextColor3 = Theme.DimText; DisplayNameLabel.Font = FontMain
+DisplayNameLabel.TextSize = 12
+
+local StatsBox = Instance.new("Frame", UserPanel)
+StatsBox.Size = UDim2.new(1, -20, 0, 85); StatsBox.Position = UDim2.new(0, 10, 0, 160)
+StatsBox.BackgroundColor3 = Theme.PanelBg
+Instance.new("UICorner", StatsBox).CornerRadius = UDim.new(0, 4)
+
+local AgeLabel = Instance.new("TextLabel", StatsBox)
+AgeLabel.Size = UDim2.new(1, -10, 0, 20); AgeLabel.Position = UDim2.new(0, 10, 0, 5)
+AgeLabel.BackgroundTransparency = 1
+AgeLabel.Text = "Age: " .. (LP.AccountAge > 365 and string.format("%.1f Years", LP.AccountAge / 365) or LP.AccountAge .. " Days")
+AgeLabel.TextColor3 = Theme.Text; AgeLabel.Font = FontMain
+AgeLabel.TextSize = 12; AgeLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local FpsLabel = Instance.new("TextLabel", StatsBox)
+FpsLabel.Size = UDim2.new(1, -10, 0, 20); FpsLabel.Position = UDim2.new(0, 10, 0, 30)
+FpsLabel.BackgroundTransparency = 1; FpsLabel.Text = "FPS: 60"
+FpsLabel.TextColor3 = Theme.Text; FpsLabel.Font = FontMain
+FpsLabel.TextSize = 12; FpsLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local PingLabel = Instance.new("TextLabel", StatsBox)
+PingLabel.Size = UDim2.new(1, -10, 0, 20); PingLabel.Position = UDim2.new(0, 10, 0, 55)
+PingLabel.BackgroundTransparency = 1; PingLabel.Text = "Ping: 0ms"
+PingLabel.TextColor3 = Theme.Text; PingLabel.Font = FontMain
+PingLabel.TextSize = 12; PingLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- ==========================================
+-- TAB SYSTEM & UI FACTORY
+-- ==========================================
+local TabHolder = Instance.new("Frame", MainWindow)
+TabHolder.Size = UDim2.new(1, -180, 0, 30); TabHolder.Position = UDim2.new(0, 175, 0, 45)
+TabHolder.BackgroundTransparency = 1
+local TabList = Instance.new("UIListLayout", TabHolder)
+TabList.FillDirection = Enum.FillDirection.Horizontal
+TabList.Padding = UDim.new(0, 5)
+
+local ContentHolder = Instance.new("Frame", MainWindow)
+ContentHolder.Size = UDim2.new(1, -190, 0, 315); ContentHolder.Position = UDim2.new(0, 175, 0, 85)
+ContentHolder.BackgroundColor3 = Theme.PanelBg
+Instance.new("UICorner", ContentHolder).CornerRadius = UDim.new(0, 6)
+
+local function CreateTab(name)
+    local btn = Instance.new("TextButton", TabHolder)
+    btn.Size = UDim2.new(0, 68, 1, 0); btn.BackgroundColor3 = Theme.MainBg
+    btn.Text = name; btn.TextColor3 = Theme.DimText
+    btn.Font = FontBold; btn.TextSize = 11
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+
+    local page = Instance.new("ScrollingFrame", ContentHolder)
+    page.Size = UDim2.new(1, -10, 1, -10); page.Position = UDim2.new(0, 5, 0, 5)
+    page.BackgroundTransparency = 1; page.BorderSizePixel = 0
+    page.ScrollBarThickness = 2; page.Visible = false
+    local layout = Instance.new("UIListLayout", page); layout.Padding = UDim.new(0, 5)
+
+    btn.MouseButton1Click:Connect(function()
+        for _, child in ipairs(TabHolder:GetChildren()) do
+            if child:IsA("TextButton") then child.BackgroundColor3 = Theme.MainBg; child.TextColor3 = Theme.DimText end
+        end
+        for _, child in ipairs(ContentHolder:GetChildren()) do
+            if child:IsA("ScrollingFrame") then child.Visible = false end
+        end
+        btn.BackgroundColor3 = Theme.ActiveTab; btn.TextColor3 = Theme.Text; page.Visible = true
+    end)
+    return page, btn
+end
+
+local CombatTab, CombatBtn = CreateTab("Combat")
+local HealTab = CreateTab("Heal")
+local UtilTab = CreateTab("Util")
+local MiscTab = CreateTab("Misc")
+
+CombatBtn.BackgroundColor3 = Theme.ActiveTab
+CombatBtn.TextColor3 = Theme.Text
+CombatTab.Visible = true
+
+local function CreateSection(parent, title)
+    local sec = Instance.new("Frame", parent)
+    sec.Size = UDim2.new(1, -10, 0, 25); sec.BackgroundTransparency = 1
+    local lbl = Instance.new("TextLabel", sec)
+    lbl.Size = UDim2.new(1, 0, 1, 0); lbl.BackgroundTransparency = 1
+    lbl.Text = title; lbl.TextColor3 = Theme.Text; lbl.Font = FontBold
+    lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left
+    local line = Instance.new("Frame", sec)
+    line.Size = UDim2.new(1, 0, 0, 1); line.Position = UDim2.new(0, 0, 1, -2)
+    line.BackgroundColor3 = Theme.Stroke
+end
+
+local function CreateToggle(parent, text, callback)
+    local f = Instance.new("Frame", parent)
+    f.Size = UDim2.new(1, -10, 0, 30); f.BackgroundTransparency = 1
+    local lbl = Instance.new("TextLabel", f)
+    lbl.Size = UDim2.new(1, -50, 1, 0); lbl.BackgroundTransparency = 1
+    lbl.Text = text; lbl.TextColor3 = Theme.DimText; lbl.Font = FontMain
+    lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local box = Instance.new("TextButton", f)
+    box.Size = UDim2.new(0, 20, 0, 20); box.Position = UDim2.new(1, -20, 0.5, -10)
+    box.BackgroundColor3 = Theme.MainBg; box.Text = ""
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 3)
+    Instance.new("UIStroke", box).Color = Theme.Stroke
+
+    local inner = Instance.new("Frame", box)
+    inner.Size = UDim2.new(0, 10, 0, 10); inner.Position = UDim2.new(0.5, -5, 0.5, -5)
+    inner.BackgroundColor3 = Theme.Accent; inner.BackgroundTransparency = 1
+    Instance.new("UICorner", inner).CornerRadius = UDim.new(0, 2)
+
+    local state = false
+    box.MouseButton1Click:Connect(function()
+        state = not state
+        inner.BackgroundTransparency = state and 0 or 1
+        lbl.TextColor3 = state and Theme.Text or Theme.DimText
+        if callback then callback(state) end
+    end)
+end
+
+local function CreateButton(parent, text, callback)
+    local btn = Instance.new("TextButton", parent)
+    btn.Size = UDim2.new(1, -10, 0, 30); btn.BackgroundColor3 = Theme.ElementBg
+    btn.Text = text; btn.TextColor3 = Theme.Text; btn.Font = FontBold
+    btn.TextSize = 12
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+    btn.MouseButton1Click:Connect(callback)
+end
+
+-- ==========================================
+-- OWNER JOIN & ANTI-ATTACK
+-- ==========================================
+local function ShowCleanPopup(ownerName)
+    local Popup = Instance.new("Frame", ScreenGui)
+    Popup.Size = UDim2.new(0, 220, 0, 50); Popup.Position = UDim2.new(1, 20, 0.1, 0)
+    Popup.BackgroundColor3 = Theme.ElementBg
+    Instance.new("UICorner", Popup).CornerRadius = UDim.new(0, 6)
+    local stroke = Instance.new("UIStroke", Popup); stroke.Color = Theme.Accent; stroke.Thickness = 1.5
+    local txt = Instance.new("TextLabel", Popup)
+    txt.Size = UDim2.new(1, -10, 1, 0); txt.Position = UDim2.new(0, 10, 0, 0)
+    txt.BackgroundTransparency = 1; txt.Text = "👑 OWNER JOINED\n" .. ownerName
+    txt.TextColor3 = Theme.Text; txt.Font = FontBold
+    txt.TextSize = 12; txt.TextXAlignment = Enum.TextXAlignment.Left
+    TweenService:Create(Popup, TweenInfo.new(0.4), {Position = UDim2.new(1, -240, 0.1, 0)}):Play()
+    task.wait(4)
+    local out = TweenService:Create(Popup, TweenInfo.new(0.4), {Position = UDim2.new(1, 20, 0.1, 0)})
+    out:Play(); out.Completed:Connect(function() Popup:Destroy() end)
+end
+
+local function CheckOwner(p)
+    if WhitelistedNames[p.Name] then
+        ShowCleanPopup(p.Name)
+        sendChat("GOAT HUB AI: Owner " .. p.Name .. " has joined.")
+    end
+end
+for _, p in ipairs(Players:GetPlayers()) do CheckOwner(p) end
+Players.PlayerAdded:Connect(CheckOwner)
+
+-- ==========================================
+-- DUPE MODE (INVISIBLE)
+-- ==========================================
+local isEnabledDupe = false
+local dupeParts = {}
+local dupeRoot, dupeHum
+
+local function updateDupeChar()
+    local char = LP.Character
+    if not char then return end
+    dupeHum = char:WaitForChild("Humanoid", 5)
+    dupeRoot = char:WaitForChild("HumanoidRootPart", 5)
+    dupeParts = {}
+    for _, v in pairs(char:GetDescendants()) do
+        if v:IsA("BasePart") and v.Transparency == 0 then
+            table.insert(dupeParts, v)
+        end
+    end
+end
+
+LP.CharacterAdded:Connect(function()
+    isEnabledDupe = false
+    task.wait(1)
+    updateDupeChar()
+end)
+updateDupeChar()
+
+local function toggleDupe(state)
+    isEnabledDupe = state
+    for _, v in pairs(dupeParts) do
+        if v and v.Parent then
+            v.Transparency = isEnabledDupe and 0.5 or 0
+        end
+    end
+    announceToggle("DUPE MODE (INVIS)", state)
+end
+
+local dupeHeartbeat = RunService.Heartbeat:Connect(function()
+    if isEnabledDupe and dupeRoot and dupeHum then
+        local oldCF = dupeRoot.CFrame
+        local oldOffset = dupeHum.CameraOffset
+        local hideCF = oldCF * CFrame.new(0, -200000, 0)
+        
+        dupeRoot.CFrame = hideCF
+        dupeHum.CameraOffset = hideCF:ToObjectSpace(CFrame.new(oldCF.Position)).Position
+        RunService.RenderStepped:Wait()
+        dupeRoot.CFrame = oldCF
+        dupeHum.CameraOffset = oldOffset
+    end
+end)
+table.insert(Connections, dupeHeartbeat)
+
+-- ==========================================
+-- GOAT KA V1 (EXACT PROGRESSIVE RAMP)
+-- ==========================================
+local currentTarget = nil
+local attackTimer = 0
+local targetStartTime = 0
+local attackIndex = 1
+
+local function valid(c)
+    return c and c:FindFirstChild("Humanoid") and c:FindFirstChild("HumanoidRootPart") and c.Humanoid.Health > 0
+end
+
+local entitiesFolder = Workspace:FindFirstChild("Entities")
+
+local function nearest()
+    local my = LP.Character
+    if not valid(my) then return end
+    local pos = my.HumanoidRootPart.Position
+    local best, dist = nil, 32
+    for _, p in Players:GetPlayers() do
+        if p ~= LP then
+            local t = p.Character
+            if valid(t) and not WhitelistedNames[p.Name] then
+                local d = (t.HumanoidRootPart.Position - pos).Magnitude
+                if d < dist then best = t; dist = d end
+            end
+        end
+    end
+    if entitiesFolder then
+        for _, e in entitiesFolder:GetChildren() do
+            if valid(e) and not WhitelistedNames[e.Name] then
+                local d = (e.HumanoidRootPart.Position - pos).Magnitude
+                if d < dist then best = e; dist = d end
+            end
+        end
+    end
+    return best
+end
+
+local function hit(t)
+    task.spawn(function()
+        pcall(function()
+            if AttackRemote:IsA("RemoteEvent") then AttackRemote:FireServer(t, attackIndex) else AttackRemote:InvokeServer(t, attackIndex) end
+        end)
+        attackIndex = attackIndex == 1 and 2 or 1
+    end)
+end
+
+local kaLoop = RunService.Heartbeat:Connect(function(dt)
+    if not S.kaEnabled then return end
+    local t = nearest()
+    if t then
+        if currentTarget ~= t then
+            currentTarget = t
+            targetStartTime = tick()
+            attackTimer = 0
+        end
+        local elapsed = tick() - targetStartTime
+        local currentDelay = math.clamp(0.05 - (elapsed / 1.5) * 0.05, 0, 0.05)
+        attackTimer = attackTimer + dt
+        if attackTimer >= currentDelay then
+            attackTimer = 0
+            hit(t)
+            if elapsed > 0.5 then
+                for _ = 1, 39 do
+                    hit(t)
+                end
+            end
+        end
+    else
+        currentTarget = nil
+        attackTimer = 0
+    end
+end)
+table.insert(Connections, kaLoop)
+
+-- ==========================================
+-- HEALS (BUFFED HARDLY BUT NO LAG)
+-- ==========================================
+-- Uses task.spawn to prevent yielding and floods 36 slots instantly
+local healInFlight = 0
+local function buffedFireHeal(slot)
+    if not ConsumeRemote then return end
+    if healInFlight > 300 then return end
+    healInFlight += 1
+    task.spawn(function()
+        pcall(function() 
+            if ConsumeRemote:IsA("RemoteEvent") then ConsumeRemote:FireServer(slot) else ConsumeRemote:InvokeServer(slot) end 
+        end)
+        healInFlight -= 1
+    end)
+end
+
+-- Health hook for GODESS HEAL
+task.spawn(function()
+    while true do
+        task.wait(0.01) -- Extremely fast loop
+        if S.godessHealOn then
+            for i = 1, 36 do
+                buffedFireHeal(i)
+            end
+        end
+    end
+end)
+
+-- Health hook for RIPTIDE V6
+task.spawn(function()
+    while true do
+        task.wait(0.01)
+        if S.riptideOn then
+            for i = 1, 9 do
+                buffedFireHeal(i)
+            end
+        end
+    end
+end)
+
+-- Fast Eat
+task.spawn(function()
+    local getInteractButton = function()
+        local btn, tries = nil, 0
+        repeat
+            local tg = game.Players.LocalPlayer.PlayerGui:FindFirstChild("TouchGui")
+            if tg then btn = tg:FindFirstChild("InteractButton") end
+            tries += 1
+            if tries > 600 then return nil end
+            task.wait()
+        until btn
+        return btn
+    end
+    while true do
+        local btn = getInteractButton()
+        if btn then
+            btn.MouseButton1Click:Connect(function()
+                if not S.fastEat then return end
+                local char = LP.Character
+                if not char then return end
+                local slot = char:GetAttribute("ReplicatedHotbarSlot")
+                if slot and ConsumeRemote then buffedFireHeal(slot) end
+            end)
+            btn.AncestryChanged:Wait()
+        end
+        task.wait(1)
+    end
+end)
+
+-- ==========================================
+-- GOAT RAILGUN
+-- ==========================================
+local function getRailTarget()
+    local c = LP.Character
+    if not c then return nil, nil end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if not r then return nil, nil end
+    local cam = Workspace.CurrentCamera
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    params.FilterDescendantsInstances = {c}
+    local ray = Workspace:Raycast(cam.CFrame.Position, cam.CFrame.LookVector * 1000, params)
+    local tPos = ray and ray.Position or (cam.CFrame.Position + cam.CFrame.LookVector * 1000)
+    return tPos, r.Position
+end
+
+local railLoop = RunService.Heartbeat:Connect(function()
+    if not S.railgunOn or not RailgunRemote then return end
+    local tPos, cPos = getRailTarget()
+    if not tPos then return end
+    local aimCF = CFrame.new(cPos, tPos)
+    pcall(function() RailgunRemote:InvokeServer(5, aimCF) end)
+    pcall(function() RailgunRemote:FireServer(5, aimCF) end)
+    pcall(function() RailgunRemote:FireServer(5, tPos) end)
+    pcall(function() RailgunRemote:FireServer(5, Workspace.CurrentCamera.CFrame) end)
+end)
+table.insert(Connections, railLoop)
+
+-- ==========================================
+-- FLY (Loaded from WarnX)
+-- ==========================================
+local function loadFly()
+    if S.flyLoaded then return end
+    S.flyLoaded = true
+    pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/Biem6ondo/RBX_Minecraft/refs/heads/main/fly"))() end)
+    announceToggle("FLY", true)
+end
+
+-- ==========================================
+-- GOAT'S CALL GEAR (REGEAR)
+-- ==========================================
+local ARMOR_SLOTS = {37, 38, 39, 40}
+local ARMOR_IDS = { [37]={907,578}, [38]={906,577}, [39]={905,576}, [40]={908,575} }
+local INV_SIZE = 50
+
+local function autoEquipArmor()
+    local invAttr = LP:GetAttribute("inventory")
+    if not invAttr then return end
+    local ok, inv = pcall(HttpService.JSONDecode, HttpService, invAttr)
+    if not ok then return end
+    for _, targetSlot in ipairs(ARMOR_SLOTS) do
+        local cfg = ARMOR_IDS[targetSlot]
+        if cfg then
+            local acceptable = {}
+            for _, id in ipairs(cfg) do acceptable[id] = true end
+            local bestSlot, bestDur, bestIsNeth = nil, -1, false
+            for i = 1, INV_SIZE do
+                local data = inv[tostring(i)]
+                if type(data) == "table" and acceptable[data.id] then
+                    local isNeth = (data.id == cfg[1])
+                    local dur = tonumber(data.durability) or 0
+                    if (isNeth and not bestIsNeth) or (isNeth == bestIsNeth and dur > bestDur) then
+                        bestIsNeth = isNeth; bestDur = dur; bestSlot = i
+                    end
+                end
+            end
+            if bestSlot and bestSlot ~= targetSlot and SwapSlots then
+                pcall(function() SwapSlots:InvokeServer(makePourArg(targetSlot), makePourArg(bestSlot)) end)
+            end
+        end
+    end
+    pcall(function()
+        if ReconcileRemote and ReconcileRemote:IsA("RemoteFunction") then ReconcileRemote:InvokeServer() end
+    end)
+end
+
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if S.regearOn then autoEquipArmor() end
+    end
+end)
+
+-- ==========================================
+-- WARNX UTILITIES
+-- ==========================================
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if S.dropOn then
+            local ok, InventoryState = pcall(require, RS.Client.States.InventoryState)
+            if ok and InventoryState and InventoryState.getState then
+                local state = InventoryState.getState()
+                if state.predictedInventories and state.predictedInventories.Player and DropRemote then
+                    for slot, item in pairs(state.predictedInventories.Player) do
+                        if typeof(item) == "table" and item.id ~= 525 and item.id ~= 900 then
+                            pcall(function() DropRemote:InvokeServer({slot = tostring(slot), qty = item.qty or 1, withIntent = item.id}) end)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+local pickupConn = RunService.Heartbeat:Connect(function()
+    if not S.pickupOn then return end
+    local drops = Workspace:FindFirstChild("Drops")
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if drops and hrp then
+        for _, v in ipairs(drops:GetDescendants()) do
+            if v.Name == "Hitbox" and v:IsA("BasePart") then v.CFrame = hrp.CFrame end
+        end
+    end
+end)
+table.insert(Connections, pickupConn)
+
+-- ==========================================
+-- ESP (EXACT FROM WARNX)
+-- ==========================================
+local ESPFolder = Workspace:FindFirstChild("LastPositionESP") or Instance.new("Folder")
+ESPFolder.Name = "LastPositionESP"
+ESPFolder.Parent = Workspace
+local ESP = {}
+local ESPTweenInfo = TweenInfo.new(0.03, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+
+local function createESP(plr)
+    if plr == LP or ESP[plr] then return end
+    local part = Instance.new("Part")
+    part.Name = plr.Name .. "_ESP"
+    part.Size = Vector3.new(2,5,1)
+    part.Transparency = 1; part.Anchored = true; part.CanCollide = false; part.CanTouch = false; part.CanQuery = false
+    part.Position = Vector3.new(0,-9999,0)
+    part.Parent = ESPFolder
+    local gui = Instance.new("BillboardGui")
+    gui.Name="ESP"; gui.AlwaysOnTop=true; gui.Size=UDim2.new(0,90,0,135)
+    gui.StudsOffsetWorldSpace=Vector3.new(0,2.8,0); gui.Enabled=false; gui.Parent=part
+    local container = Instance.new("Frame", gui)
+    container.Size=UDim2.new(1,0,1,0); container.BackgroundTransparency=1
+    local nameText = Instance.new("TextLabel", container)
+    nameText.Size=UDim2.new(1,0,0,16); nameText.BackgroundTransparency=1
+    nameText.TextColor3=Color3.new(1,1,1); nameText.TextStrokeTransparency=0
+    nameText.Font=Enum.Font.SourceSansBold; nameText.TextSize=13; nameText.Text=plr.Name
+    local box = Instance.new("Frame", container)
+    box.AnchorPoint=Vector2.new(0.5,0); box.Position=UDim2.new(0.5,0,0,38)
+    box.Size=UDim2.new(0,35,0,60); box.BackgroundTransparency=1; box.BorderSizePixel=0
+    local stroke = Instance.new("UIStroke", box)
+    stroke.Thickness=2; stroke.Color=Color3.fromRGB(255,0,0)
+    local hpText = Instance.new("TextLabel", container)
+    hpText.Size=UDim2.new(1,0,0,16); hpText.Position=UDim2.new(0,0,0,82)
+    hpText.BackgroundTransparency=1; hpText.TextColor3=Color3.fromRGB(0,255,0)
+    hpText.TextStrokeTransparency=0; hpText.Font=Enum.Font.SourceSansBold; hpText.TextSize=12; hpText.Text="? HP"
+    local distText = Instance.new("TextLabel", container)
+    distText.Size=UDim2.new(1,0,0,16); distText.Position=UDim2.new(0,0,0,98)
+    distText.BackgroundTransparency=1; distText.TextColor3=Color3.fromRGB(255,255,255)
+    distText.TextStrokeTransparency=0; distText.Font=Enum.Font.SourceSansBold; distText.TextSize=11; distText.Text="? Stud"
+    ESP[plr] = {Part=part, Gui=gui, NameText=nameText, HealthText=hpText, DistanceText=distText, Tween=nil, LastPos=nil}
+end
+
+local function removeESP(plr)
+    local e = ESP[plr]
+    if e then if e.Tween then e.Tween:Cancel() end; e.Part:Destroy(); ESP[plr]=nil end
+end
+for _, plr in ipairs(Players:GetPlayers()) do createESP(plr) end
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+
+local espConn = RunService.RenderStepped:Connect(function()
+    for plr, esp in pairs(ESP) do
+        if not S.espOn then esp.Gui.Enabled=false
+        else
+            local pos = plr:GetAttribute("LastPosition")
+            local hp = plr:GetAttribute("Health") or plr:GetAttribute("health")
+            if typeof(pos) == "Vector3" then
+                esp.Gui.Enabled=true
+                if not esp.LastPos then esp.LastPos=pos; esp.Part.Position=pos end
+                if (esp.LastPos-pos).Magnitude>0.05 then
+                    esp.LastPos=pos
+                    if esp.Tween then esp.Tween:Cancel() end
+                    esp.Tween=TweenService:Create(esp.Part,ESPTweenInfo,{Position=pos}); esp.Tween:Play()
+                end
+                esp.NameText.Text=plr.Name
+                if typeof(hp)=="number" then
+                    hp=math.floor(hp); esp.HealthText.Text=hp.." HP"
+                    if hp>10 then esp.HealthText.TextColor3=Color3.fromRGB(0,255,0)
+                    elseif hp>6 then esp.HealthText.TextColor3=Color3.fromRGB(255,255,0)
+                    else esp.HealthText.TextColor3=Color3.fromRGB(255,0,0) end
+                end
+                local myHRP = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+                if myHRP then esp.DistanceText.Text=math.floor((myHRP.Position-pos).Magnitude).." Stud" end
+            else esp.Gui.Enabled=false end
+        end
+    end
+end)
+table.insert(Connections, espConn)
+
+-- ==========================================
+-- ANTI FALL / DROWN
+-- ==========================================
+if typeof(getrawmetatable) == "function" and typeof(newcclosure) == "function" then
+    local mt = getrawmetatable(game); local old = mt.__namecall
+    setreadonly(mt, false)
+    mt.__namecall = newcclosure(function(self, ...)
+        local m = getnamecallmethod()
+        if m == "FireServer" then
+            if self == FallDamage and S.antiFall then return end
+            if self == DrownDamage and S.antiDrown then return end
+        end
+        return old(self, ...)
+    end)
+    setreadonly(mt, true)
+end
+
+-- ==========================================
+-- TP SYSTEM (EXACT FROM WARNX)
+-- ==========================================
+local selectedTPName = nil
+local lastDeadCFrame = nil
+
+local function saveLastDeadPos(char)
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if hrp then lastDeadCFrame = hrp.CFrame end
+end
+LP.CharacterAdded:Connect(function(char)
+    local hum = char:WaitForChild("Humanoid", 5)
+    if hum then hum.Died:Connect(function() saveLastDeadPos(char) end) end
+end)
+LP.CharacterRemoving:Connect(function(oldChar) saveLastDeadPos(oldChar) end)
+
+local function TPToPlayer()
+    if not selectedTPName or selectedTPName == "" then return end
+    local target = Players:FindFirstChild(selectedTPName)
+    if not target then return end
+    
+    local pos = target:GetAttribute("LastPosition")
+    if typeof(pos) == "Vector3" then
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then hrp.CFrame = CFrame.new(pos) end
+        sendChat("GOAT HUB AI: Teleported to " .. selectedTPName)
+    else
+        sendActualChat("/goto " .. selectedTPName)
+    end
+end
+
+local function TPToDeath()
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if hrp and lastDeadCFrame then hrp.CFrame = lastDeadCFrame end
+end
+
+local function GetPlayerNames()
+    local names = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then table.insert(names, plr.Name) end
+    end
+    table.sort(names); return names
+end
+
+local function CreateDropdown(parent, text, list, callback)
+    local f = Instance.new("Frame", parent)
+    f.Size = UDim2.new(1, -10, 0, 30); f.BackgroundTransparency = 1
+    local lbl = Instance.new("TextLabel", f)
+    lbl.Size = UDim2.new(0.5, 0, 1, 0); lbl.BackgroundTransparency = 1
+    lbl.Text = text; lbl.TextColor3 = Theme.DimText; lbl.Font = FontMain
+    lbl.TextSize = 12; lbl.TextXAlignment = Enum.TextXAlignment.Left
+
+    local btn = Instance.new("TextButton", f)
+    btn.Size = UDim2.new(0.5, -10, 1, 0); btn.Position = UDim2.new(0.5, 10, 0, 0)
+    btn.BackgroundColor3 = Theme.ElementBg; btn.Text = "Click to Select"
+    btn.TextColor3 = Theme.Text; btn.Font = FontBold; btn.TextSize = 12
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
+    
+    local clickCount = 0
+    btn.MouseButton1Click:Connect(function()
+        local players = GetPlayerNames()
+        if #players == 0 then return end
+        clickCount = clickCount + 1
+        if clickCount > #players then clickCount = 1 end
+        btn.Text = players[clickCount]
+        if callback then callback(players[clickCount]) end
+    end)
+end
+
+-- ==========================================
+-- POPULATE TABS
+-- ==========================================
+CreateSection(CombatTab, "Kill Auras")
+CreateToggle(CombatTab, "GOAT KA V1", function(s) S.kaEnabled = s; announceToggle("GOAT KA V1", s) end)
+CreateButton(CombatTab, "Load ESSENCE OF GOAT KA", function()
+    loadstring(game:HttpGet("https://raw.githubusercontent.com/munitius250-png/Essence-of-goatjo/main/Essence%20of%20goatjo"))()
+end)
+CreateSection(CombatTab, "Railgun")
+CreateToggle(CombatTab, "GOAT RAILGUN", function(s) S.railgunOn = s; announceToggle("GOAT RAILGUN", s) end)
+
+CreateSection(HealTab, "Auto Heals")
+CreateToggle(HealTab, "GODESS HEAL (1-36)", function(s) S.godessHealOn = s; announceToggle("GODESS HEAL", s) end)
+CreateToggle(HealTab, "RIPTIDE V6 (1-9)", function(s) S.riptideOn = s; announceToggle("RIPTIDE V6", s) end)
+CreateSection(HealTab, "Utility")
+CreateToggle(HealTab, "Fast Eat", function(s) S.fastEat = s; announceToggle("Fast Eat", s) end)
+
+CreateSection(UtilTab, "Inventory & Gear")
+CreateToggle(UtilTab, "GOAT'S CALL GEAR (Regear)", function(s) S.regearOn = s; announceToggle("REGEAR", s) end)
+CreateToggle(UtilTab, "Auto Drop", function(s) S.dropOn = s; announceToggle("AUTO DROP", s) end)
+CreateToggle(UtilTab, "Auto Pickup", function(s) S.pickupOn = s; announceToggle("AUTO PICKUP", s) end)
+
+CreateSection(UtilTab, "Teleports")
+CreateButton(UtilTab, "Load Fly (Press P)", loadFly)
+CreateDropdown(UtilTab, "Player:", GetPlayerNames(), function(p) selectedTPName = p end)
+CreateButton(UtilTab, "TP To Selected Player", TPToPlayer)
+CreateButton(UtilTab, "TP To Last Death", TPToDeath)
+
+CreateSection(UtilTab, "Visuals")
+CreateToggle(UtilTab, "ESP (Exact WarnX)", function(s) S.espOn = s; announceToggle("ESP", s) end)
+CreateToggle(UtilTab, "FPS Booster", function(s) 
+    S.fpsOn = s; 
+    announceToggle("FPS Booster", s)
+    if s then
+        game.Lighting.Brightness = 2
+        game.Lighting.ClockTime = 14
+        game.Lighting.FogEnd = 100000
+        game.Lighting.GlobalShadows = false
+    end
+end)
+
+CreateSection(MiscTab, "Protection")
+CreateToggle(MiscTab, "Anti-Fall", function(s) S.antiFall = s; announceToggle("Anti-Fall", s) end)
+CreateToggle(MiscTab, "Anti-Drown", function(s) S.antiDrown = s; announceToggle("Anti-Drown", s) end)
+CreateToggle(MiscTab, "DUPE MODE (Invisible)", function(s) toggleDupe(s) end)
+
+-- ==========================================
+-- LIVE STATS UPDATER
+-- ==========================================
+local frames = 0
+local lastTime = tick()
+
+RunService.RenderStepped:Connect(function()
+    frames = frames + 1
+    if tick() - lastTime >= 1 then
+        FpsLabel.Text = "FPS: " .. frames
+        frames = 0
+        lastTime = tick()
+    end
+    PingLabel.Text = string.format("Ping: %dms", Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+end)
